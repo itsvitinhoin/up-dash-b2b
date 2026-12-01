@@ -16,6 +16,13 @@ import type { ReactNode } from "react";
 type Level = "campaign" | "adset" | "ad";
 type Recommendation = "pause" | "investigate" | "reduce" | "optimize" | "monitor" | "maintain" | "scale" | "reactivate" | "reactivation-blocked" | "unavailable";
 
+type ChangePoint = Dates & { spend: number; purchases: number; roas: number; cpa: number | null };
+type CampaignChangeContext = {
+  recent: number;
+  changes: { id: string; from: string; at: string; subject: string; detail: string; source: string; windows: number[]; afterWindow: boolean }[];
+  comparison?: { changeId: string; status: "maturing" | "insufficient" | "comparable"; before: ChangePoint | null; after: ChangePoint | null; overlapping: boolean };
+};
+
 type CampaignEvaluation = {
   windows: { days: number; spend: number | null; purchases: number | null; roas: number | null;
     accountRoas: number | null; peerRoas: number | null; cpa: number | null }[];
@@ -28,6 +35,7 @@ type CampaignEvaluation = {
   diagnosis?: { factors: { label: string; detail: string }[]; summary?: string; followUp?: string };
   breakpoint?: { firstWeakPeriod: string; evidenceThrough: string; before: Dates & { roas: number | null }; after: Dates & { roas: number | null } };
   auction?: CampaignAuction;
+  changeContext?: CampaignChangeContext;
   watch?: { kind: "grade" | "recovery" | "decline"; detail: string; action: string };
   destinations?: { host: string; path: string; derived: boolean; source: string }[];
   opportunity: boolean; reason: string; action: string;
@@ -156,6 +164,40 @@ function MediaArea({ label, children }: { label: string; children: ReactNode }) 
     <summary className="cursor-pointer font-medium">{label}</summary>
     <div className="mt-2 space-y-2">{children}</div>
   </details>;
+}
+
+function CampaignChanges({ context, currency }: { context: CampaignChangeContext; currency: string }) {
+  const dateTime = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" });
+  const stamp = (value: string) => dateTime.format(new Date(value));
+  const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency });
+  const { changes, comparison } = context;
+  const selected = changes.find(({ id }) => id === comparison?.changeId);
+  const before = comparison?.before;
+  const after = comparison?.after;
+  const movement = before && after && (Math.abs(after.roas - before.roas) < 0.005 ? "ROAS estável" : after.roas > before.roas ? "ROAS subiu" : "ROAS caiu");
+  const point = (value: ChangePoint) =>
+    `${interval(value)} · ROAS ${roas(value.roas)} · ${value.purchases} compras · CPA ${value.cpa === null ? "—" : money.format(value.cpa)} · ${money.format(value.spend)} investidos`;
+  return (
+    <ul className="divide-y">
+      {changes.map(change => (
+        <li key={change.id} className="space-y-1 py-2 first:pt-0 last:pb-0">
+          <p className="font-medium">{change.subject} · {change.source}</p>
+          <p>{change.detail}</p>
+          <p className="text-muted-foreground">{change.from !== change.at ? `Observado entre ${stamp(change.from)} e ${stamp(change.at)}` : stamp(change.at)}
+            {change.windows.length ? ` · Janelas ${change.windows.join(" / ")} dias` : ""}
+            {change.afterWindow ? " · Leitura posterior ao fechamento do recorte" : ""}</p>
+        </li>
+      ))}
+      {comparison && <li className="space-y-1 py-2 text-muted-foreground">
+        <p className="font-medium text-foreground">Antes e depois {selected ? `· ${selected.subject}` : ""}</p>
+        {comparison.before && <p>Antes · {point(comparison.before)}</p>}
+        {comparison.after && <p>Depois · {point(comparison.after)}</p>}
+        <p>{comparison.status === "maturing" ? "Aguardando três dias fechados após a mudança e a maturação da atribuição."
+          : comparison.status === "insufficient" ? "Cobertura ou volume insuficiente para concluir o efeito." : `${movement ?? "Resultado observado"} no recorte posterior. Comparação temporal.`}
+          {comparison.overlapping && " Há outras mudanças nas datas comparadas."}</p>
+      </li>}
+    </ul>
+  );
 }
 
 function factorArea(label: string) {
@@ -347,6 +389,7 @@ export function UpManagerPaidMedia({ review, learning, currency = "BRL", control
             const canAct = !blocked && (kind === "media-reactivate"
               ? controls?.reactivationAvailable ?? controls?.available : controls?.available);
             const evaluation = row.evaluation;
+            const recentChanges = evaluation?.changeContext;
             const recovering = recommendation === "investigate" && evaluation?.auction?.trend === "recovery";
             const evidence = evaluation?.diagnosis?.factors ?? [];
             const factors = (area: ReturnType<typeof factorArea>) => evidence.filter(({ label }) => factorArea(label) === area);
@@ -384,6 +427,10 @@ export function UpManagerPaidMedia({ review, learning, currency = "BRL", control
                   {recommendation === "investigate" ? evaluation.diagnosis?.summary ?? evaluation.auction?.summary ?? evaluation.reason : evaluation.reason}
                 </p>}
                 {evaluation?.watch && <p className="mt-1 text-xs text-muted-foreground">{evaluation.watch.detail}</p>}
+                {recentChanges && recentChanges.recent > 0 && <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">
+                  {recentChanges.recent === 1 ? "1 alteração recente relacionada" : `${recentChanges.recent} alterações recentes relacionadas`}
+                  {recentChanges.comparison?.status === "maturing" && " · Resultado pós-mudança em maturação"}
+                </p>}
                 <p className="mt-2 text-xs font-medium">{row.action}</p>
                 {evaluation?.diagnosis?.followUp && (
                   <p className="mt-1 text-xs text-muted-foreground">{evaluation.diagnosis.followUp}</p>
@@ -395,6 +442,7 @@ export function UpManagerPaidMedia({ review, learning, currency = "BRL", control
                   <details className={cn("min-w-0 text-xs", evaluation && "open:basis-full")}>
                     <summary className="cursor-pointer font-medium text-primary">Ver detalhes por área</summary>
                     <div className="mt-2 space-y-2">
+                      {recentChanges && <MediaArea label="Mudanças no intervalo"><CampaignChanges context={recentChanges} currency={currency} /></MediaArea>}
                       <MediaArea label="Mídia e leilão">
                         <p className="max-w-prose text-muted-foreground">{evaluation?.reason ?? row.driver}{!evaluation && row.benchmark && ` Referência de ROAS ${roas(row.benchmark.roas)}.`}</p>
                         {evaluation?.breakpoint && <p className="text-muted-foreground">

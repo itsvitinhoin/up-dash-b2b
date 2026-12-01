@@ -7,6 +7,7 @@ import type { MetaMarketingData } from "./meta-ads";
 import type { landingEvidenceFor } from "./up-manager-landing";
 import type { firstMediaBreak } from "./up-manager-timeline";
 import type { AuctionEvaluation } from "./up-manager-auction";
+import type { CampaignChangeContext } from "./up-manager-change-context";
 
 export const campaignWindows = [30, 14, 7, 3] as const;
 type Days = (typeof campaignWindows)[number];
@@ -31,6 +32,7 @@ export type CampaignEvaluation = {
   decision: "maintain" | "investigate" | "scale" | "pause";
   diagnosis?: { factors: { label: string; detail: string }[]; summary?: string; followUp?: string };
   auction?: AuctionEvaluation;
+  changeContext?: CampaignChangeContext;
   breakpoint?: NonNullable<ReturnType<typeof firstMediaBreak>>;
   watch?: { kind: "grade" | "recovery" | "decline"; detail: string; action: string };
   destinations?: ReturnType<typeof landingEvidenceFor>;

@@ -13,7 +13,7 @@ import {
   upManagerArchiveTable as archive,
   upManagerReportsTable as reports,
 } from "@workspace/db";
-import { and, desc, eq, lt, sql } from "drizzle-orm";
+import { and, desc, eq, lt, lte, sql } from "drizzle-orm";
 import { addDaysToDateOnly, saoPauloDateOnly } from "../lib/reporting-period";
 import {
   campaignClient,
@@ -24,6 +24,7 @@ import {
   B2C_VERSION,
   buildB2cReport,
   type CommercialSnapshot,
+  type CampaignChangeBaseline,
 } from "./up-manager-b2c";
 import {
   analyzeManagerWithOpenAI,
@@ -213,6 +214,17 @@ async function priorCommercialSnapshot(
   };
 }
 
+async function readCampaignChangeBaseline(clientId: string, analysisDay: string, now: Date) {
+  const [previous] = await db.select({
+    snapshot: sql<CampaignChangeBaseline["snapshot"]>`${archive.payload}->'commercialSnapshot'`,
+    timeline: sql<CampaignChangeBaseline["timeline"]>`${archive.payload}#>'{b2c,commercial,timeline}'`,
+  }).from(archive).where(and(
+    eq(archive.clientId, clientId), eq(archive.trigger, "scheduled"),
+    lte(archive.analysisDay, analysisDay), lt(archive.createdAt, now),
+  )).orderBy(desc(archive.analysisDay), desc(archive.createdAt)).limit(1);
+  return previous;
+}
+
 export async function saveManagerReport(
   client: ManagerClient,
   period: ManagerPeriod,
@@ -294,7 +306,7 @@ export async function saveManagerReport(
     }
   }
   if (scheduled && client.commercePlatform === "NUVEMSHOP") await runProductCampaignCheck(client);
-  const [monitor, prior, previousDaily, tracked, auditTrail, learned] = await Promise.all([
+  const [monitor, prior, previousDaily, tracked, auditTrail, learned, changeBaseline] = await Promise.all([
     readManagerProductMonitor(client),
     priorCommercialSnapshot(client.id, analysisDay),
     scheduled ? previousManagerFindings(client.id, analysisDay) : undefined,
@@ -302,6 +314,7 @@ export async function saveManagerReport(
       .catch(() => null) : null,
     readManagerAuditTrail(client.id, now).catch(() => []),
     readManagerLongTermLessons(client.id, analysisDay).catch(() => []),
+    readCampaignChangeBaseline(client.id, analysisDay, now),
   ]);
   const result = await buildB2cReport(
     client,
@@ -311,6 +324,7 @@ export async function saveManagerReport(
     monitor,
     prior,
     !(previousDaily?.payload.b2c as { media?: { perEntity?: unknown[] } } | undefined)?.media?.perEntity?.length,
+    changeBaseline,
   );
   const { overview, products, report } = result;
   if (morningReport && !report.scope.commerceConfirmed) {

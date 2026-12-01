@@ -124,6 +124,26 @@ function buildBrainEntries(payload: StoredPayload, date: string, version: string
       summary: [row.driver, ...row.evaluation!.diagnosis!.factors.map(({ label, detail }) => `${label} · ${detail}`)].join("\n"),
       decision: row.action });
   }
+  const changedRows = (roasReview?.rows ?? []).filter(({ evaluation }) => evaluation?.changeContext?.comparison)
+    .sort((a, b) => (b.evaluation?.changeContext?.recent ?? 0) - (a.evaluation?.changeContext?.recent ?? 0) ||
+      b.spending.spend - a.spending.spend).slice(0, 30);
+  for (const row of changedRows) {
+    const context = row.evaluation?.changeContext;
+    const comparison = context?.comparison;
+    const event = context?.changes.find(({ id }) => id === comparison?.changeId);
+    if (!comparison || !event) continue;
+    const date = saoPauloDateOnly(new Date(event.at));
+    const range = event.from === event.at ? date : `${saoPauloDateOnly(new Date(event.from))} a ${date}`;
+    const { before, after } = comparison;
+    const result = before && after
+      ? `ROAS ${label({ before: before.roas, after: after.roas, unit: "ratio" }, currency)} · ${before.purchases} → ${after.purchases} compras. ${before.dateFrom} a ${before.dateTo} → ${after.dateFrom} a ${after.dateTo}.`
+      : "";
+    const available = comparison.status === "maturing" ? "Aguardando três dias fechados com atribuição madura."
+      : comparison.status === "insufficient" ? "Amostra insuficiente para concluir o efeito." : "Comparação temporal.";
+    const overlap = comparison.overlapping ? " Há outras mudanças no intervalo." : "";
+    entries.push({ id: `media-change:${row.level}:${row.id}:${event.id}`, branch: "media", title: row.name, date: event.at, source: event.source,
+      summary: `${event.subject} · ${event.detail} · ${range}`, decision: row.action, outcome: [result, available + overlap].filter(Boolean).join(" ") });
+  }
   for (const row of roasReview?.rows ?? []) {
     const item = row.evaluation?.breakpoint;
     if (!item) continue;

@@ -4,6 +4,7 @@ import { fetchManagerMetaAdDays, type MetaAdMetric } from "./meta-ads";
 import { hasClosedOrders, funnelFingerprint } from "./up-manager-source-readiness";
 import { applyMediaOpportunities } from "./up-manager-media-opportunities";
 import { buildCampaignEvaluation, buildCampaignWindows, campaignInventoryContext, campaignPeriod, campaignWindows } from "./up-manager-campaign-evaluation";
+import { applyCampaignChangeContext, campaignChangeContext, relevantCampaignChanges, trackStoreChanges, type StoreChangeObservation } from "./up-manager-change-context";
 import { diagnoseCampaignDecline } from "./up-manager-campaign-diagnosis";
 import { readAgencyMediaBenchmark } from "./up-manager-media-benchmark";
 import { indexLandingEvidence, instrumentedLandingPages, landingEvidenceFor, managerDestinations } from "./up-manager-landing";
@@ -73,7 +74,7 @@ import { readManagerShipping, shippingFinding } from "./up-manager-shipping-insi
 import { buildPaidMediaReview, resolveMediaActions, buildPaidMediaFinding, type PaidMediaRow } from "./up-manager-paid-media";
 import { combinePaidMediaChanges, evaluatePaidMediaChanges, readAppliedManagerMediaChanges, readPaidMediaChanges, readPaidMediaHistory, seedPaidMediaHistory } from "./up-manager-media-learning";
 
-export const B2C_VERSION = "up-b2c-v35";
+export const B2C_VERSION = "up-b2c-v36";
 
 function readManagerInputs<const T extends readonly (() => unknown)[]>(inputs: T, concurrency: number) {
   const workers: Promise<unknown>[] = Array.from({ length: Math.min(concurrency, inputs.length) }, () => Promise.resolve());
@@ -94,6 +95,7 @@ export type CommercialSnapshot = {
   stockObservedAt: string | null;
   coupons: CouponSnapshot | null;
 };
+export type CampaignChangeBaseline = { snapshot: CommercialSnapshot | null; timeline: StoreChangeObservation[] | null };
 export interface B2cFinding {
   id: string;
   title: string;
@@ -274,6 +276,7 @@ export async function buildB2cReport(
   monitor: Awaited<ReturnType<typeof getProductCampaignCheck>>,
   previousSnapshot: CommercialSnapshot | null,
   backfillTimeline = false,
+  changeBaseline?: CampaignChangeBaseline,
 ) {
   const settings = rules();
   const reference = periodReference(period, scheduled);
@@ -364,7 +367,19 @@ export async function buildB2cReport(
     stockObservedAt: catalog?.observedAt ?? null,
     coupons,
   };
-  const commercial = commercialChanges(snapshot, previousSnapshot);
+  const changeSnapshot = changeBaseline?.snapshot;
+  const storeBaseline = {
+    catalog: changeSnapshot?.catalog ?? previousSnapshot?.catalog ?? null,
+    stockObservedAt: changeSnapshot?.catalog ? changeSnapshot.stockObservedAt : previousSnapshot?.stockObservedAt ?? null,
+    coupons: changeSnapshot?.coupons ?? previousSnapshot?.coupons ?? null,
+  };
+  const changesSinceLastRead = commercialChanges(snapshot, storeBaseline);
+  const timeline = trackStoreChanges({
+    catalog: changesSinceLastRead.catalog, stockBefore: storeBaseline.stockObservedAt, stockAfter: snapshot.stockObservedAt,
+    coupons: changesSinceLastRead.coupons, couponBefore: changesSinceLastRead.previousCouponObservedAt,
+    couponAfter: changesSinceLastRead.currentCouponObservedAt,
+  }, changeBaseline?.timeline ?? [], today);
+  const commercial = { ...commercialChanges(snapshot, previousSnapshot), timeline };
   const inventory = sellableInventory(snapshot.catalog);
   const abc7 = buildAbc(
     7,
@@ -475,7 +490,11 @@ export async function buildB2cReport(
     series.push(day);
     entitySeries.set(key, series);
   }
-  const recentChanges = mediaLog.events.filter((change) => change.day >= recentWindow.dateFrom);
+  const snapshotAds = monitorSnapshot ? collectActiveManagerAds(monitorSnapshot) : [];
+  const mediaScopes = snapshotAds.filter(({ id }) => !allRows.has(`ad:${id}`)).map(({ id, campaignId, adsetId }) => ({
+    id, campaignId, adsetId, level: "ad" as const,
+  }));
+  const mediaChangesFor = relevantCampaignChanges(mediaLog.events, [...allRows.values(), ...mediaScopes]);
   const gradeFindings = buildGradeFindings(snapshot.catalog, abc14, monitor, snapshot.stockObservedAt, fortnightly);
   const criticalGrades = criticalGradeAdDecisions(catalog, monitorSnapshot, gradeFindings);
   const stockPauses = new Map(campaignPlan.findings.filter((item) =>
@@ -487,10 +506,7 @@ export async function buildB2cReport(
     const finding = critical ?? stockPauses.get(`${row.level}-decision:${row.id}`);
     const stock = finding ? { ...row, pauseReason: "stock" as const, recommendation: "pause" as const,
       driver: finding.evidence, action: finding.action } : row;
-    const changed = recentChanges.some((event) =>
-      (event.level === row.level && event.id === row.id) ||
-      (event.level === "campaign" && event.id === row.campaignId) ||
-      (event.level === "adset" && event.id === row.adsetId));
+    const changed = mediaChangesFor(row).some(event => event.day >= recentWindow.dateFrom && event.day <= today);
     const evaluation = buildCampaignEvaluation(stock, campaignReviews, inventoryContext, changed);
     const actionable = evaluation.decision === "maintain" || evaluation.decision === "investigate" || stock.pauseReason === "stock" || roasReview.accountPriceComparable;
     const recommendation = actionable ? evaluation.decision : "investigate";
@@ -513,16 +529,6 @@ export async function buildB2cReport(
     products: abc14.products.filter(({ abc, grade, coverageDays }) => abc === "A" && (client.commercePlatform === "BRAAVO" || (grade === "complete" && (coverageDays ?? 0) >= 7)))
       .slice(0, 16).map(({ name }) => name),
     funnel: { checkouts: currentFunnel?.checkouts ?? 0, purchases: currentFunnel?.purchases ?? 0, window: period },
-  });
-  roasReview.rows = resolveMediaActions(roasReview.rows).map((row) => {
-    if (row.evaluation && row.recommendation === "monitor") {
-      const evaluation = { ...row.evaluation, decision: "investigate" as const,
-        reason: `${row.evaluation.reason} A mudança deve ser feita no nível mais específico ou já está coberta pela decisão principal.`,
-        action: "Seguir a decisão indicada no item responsável pela entrega antes de alterar a estrutura inteira.",
-      };
-      return { ...row, recommendation: "investigate", evaluation, driver: evaluation.reason, action: evaluation.action };
-    }
-    return row;
   });
   const needDiagnosis = roasReview.rows.filter((row) => row.evaluation && (row.recommendation === "investigate" || row.recommendation === "scale" ||
     (row.recommendation === "pause" && row.pauseReason === "performance")));
@@ -616,7 +622,19 @@ export async function buildB2cReport(
       destinations: row.evaluation.destinations, campaignFunnel, coupons: commercial.coupons, shipping, mediaEvents: mediaLog.events, maturePeriods: roasReview,
     });
     applyCampaignWatch(row, client.currency);
+    const changes = campaignChangeContext(row, mediaChangesFor(row), timeline, entitySeries.get(rowKey(row)) ?? [], end, today);
+    if (changes) applyCampaignChangeContext(row, changes);
   }
+  roasReview.rows = resolveMediaActions(roasReview.rows).map((row) => {
+    if (row.evaluation && row.recommendation === "monitor") {
+      const evaluation = { ...row.evaluation, decision: "investigate" as const,
+        reason: `${row.evaluation.reason} A mudança deve ser feita no nível mais específico ou já está coberta pela decisão principal.`,
+        action: "Seguir a decisão indicada no item responsável pela entrega antes de alterar a estrutura inteira.",
+      };
+      return { ...row, recommendation: "investigate", evaluation, driver: evaluation.reason, action: evaluation.action };
+    }
+    return row;
+  });
   const executableCampaigns = campaignPlan.decisions.flatMap((item) => {
     const row = roasReview.rows.find((row) => row.level === "campaign" && row.id === item.id);
     if (row?.recommendation !== "pause" && row?.recommendation !== "scale") return [];

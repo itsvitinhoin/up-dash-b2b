@@ -330,10 +330,14 @@ export function scaleStockConfirmed(snapshot: CampaignSnapshot | null, campaignI
 }
 
 export function mediaActionSignature(rows: PaidMediaRow[]) {
-  return rows.filter(({ recommendation }) => recommendation === "pause" || recommendation === "scale" ||
-    recommendation === "reactivate" || recommendation === "reactivation-blocked")
-    .map(({ id, level, recommendation, pauseReason }) => `${level}:${id}:${recommendation}:${pauseReason ?? ""}`)
-    .sort().join("|");
+  return rows.flatMap(({ id, level, status, recommendation, pauseReason, evaluation }) => {
+    const context = evaluation?.changeContext;
+    const operational = recommendation === "pause" || recommendation === "scale" ||
+      recommendation === "reactivate" || recommendation === "reactivation-blocked";
+    const changes = status === "active" && context?.recent && context.comparison
+      ? context.changes.filter(change => change.windows.includes(3) || change.afterWindow).map(change => change.id).sort() : [];
+    return operational || changes.length ? [JSON.stringify([level, id, recommendation, pauseReason, changes])] : [];
+  }).sort().join("|");
 }
 
 export function buildPaidMediaFinding(review: PaidMediaReview): B2cFinding | null {
