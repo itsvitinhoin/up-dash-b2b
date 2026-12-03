@@ -343,7 +343,7 @@ export function GoogleAdsReport(scope: Scope) {
           <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
             <div className="space-y-1"><Label htmlFor="ads-customer">ID da conta anunciante</Label><Input id="ads-customer" name="customerId" required inputMode="numeric" placeholder="000-000-0000" /></div>
             <div className="space-y-1"><Label htmlFor="ads-manager">ID do MCC (opcional)</Label><Input id="ads-manager" name="managerId" inputMode="numeric" placeholder="000-000-0000" /></div>
-            <Button type="submit" disabled={connect.isPending}>{connect.isPending ? "Conectando…" : "Conectar e importar 30 dias"}</Button>
+            <Button type="submit" disabled={connect.isPending}>{connect.isPending ? "Conectando…" : "Conectar e importar 90 dias"}</Button>
           </form>
           {connect.isError && <p role="alert" className="mt-3 text-sm text-destructive">{describeError(connect.error)}</p>}
         </CardContent>
