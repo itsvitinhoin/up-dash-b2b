@@ -28,10 +28,13 @@ function accountToday(timeZone: string, now: Date) {
   return `${part("year")}-${part("month")}-${part("day")}`;
 }
 
+// 90 dias pra bater com o maior filtro rápido da tela (7/30/90 dias); com 30
+// dias aqui, quem clicava em "90 dias" via "Relatório parcial" sempre,
+// mesmo sem nunca ter mexido em nada.
 function closedDays(timeZone: string, now: Date): GoogleAdsDates {
   const today = Date.parse(accountToday(timeZone, now));
   return {
-    dateFrom: new Date(today - 30 * dayMs).toISOString().slice(0, 10),
+    dateFrom: new Date(today - 90 * dayMs).toISOString().slice(0, 10),
     dateTo: new Date(today - dayMs).toISOString().slice(0, 10),
   };
 }
