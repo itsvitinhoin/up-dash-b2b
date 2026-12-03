@@ -83,14 +83,14 @@ describe("sincronização diária de Google Ads", () => {
     expect(mocks.readCampaigns).toHaveBeenCalledTimes(6);
     expect(mocks.readCampaigns).toHaveBeenCalledWith(
       expect.objectContaining({ customerId: "1000000001", managerId: null }),
-      { dateFrom: "2026-10-27", dateTo: "2026-11-25" },
+      { dateFrom: "2026-08-28", dateTo: "2026-11-25" },
     );
     expect(mocks.readCampaigns).toHaveBeenCalledWith(
       expect.objectContaining({ customerId: "1000000003", managerId: "1000000099" }),
-      { dateFrom: "2026-10-28", dateTo: "2026-11-26" },
+      { dateFrom: "2026-08-29", dateTo: "2026-11-26" },
     );
     const rows = await mocks.db!.select().from(daily);
-    expect(rows).toHaveLength(60);
+    expect(rows).toHaveLength(180);
     const failedRows = await mocks.db!.select().from(daily).where(eq(daily.customerId, "1000000002"));
     expect(failedRows).toEqual([]);
     expect(mocks.warn).toHaveBeenCalledWith(expect.objectContaining({ clientId: "b" }), expect.any(String));
